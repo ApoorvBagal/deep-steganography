@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HiNet Deep Steganography — Client-Side WebGPU</title>
+  <title>Hidden Photo — Hide &amp; Reveal Secret Images</title>
   <link rel="stylesheet" href="./styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
 </head>
@@ -12,101 +12,90 @@
     <!-- Top Header -->
     <header class="header">
       <div class="brand">
-        <div class="logo-mark" aria-hidden="true">◈</div>
+        <div class="logo-mark" aria-hidden="true">✦</div>
         <div>
-          <h1>HiNet Deep Steganography</h1>
-          <p class="subtitle">24 bpp RGB-in-RGB Image Hiding · 100% Local in Your Browser</p>
+          <h1>Hidden Photo</h1>
+          <p class="subtitle">Hide a secret photo inside an ordinary photo — or reveal one sent to you.</p>
         </div>
       </div>
 
       <div class="status-cluster">
-        <span id="backend-badge" class="badge badge-neutral">Backend: Initializing…</span>
-        <span id="model-badge" class="badge badge-warn">Models: Loading…</span>
+        <span id="model-badge" class="badge badge-warn">Getting ready…</span>
+        <span id="backend-badge" class="badge badge-neutral hidden">Initializing…</span>
       </div>
     </header>
 
-    <!-- Model Loader Banner (auto-hides if ./models/*.onnx load cleanly) -->
+    <!-- Model Loader Banner (only shows if models aren't found automatically) -->
     <section id="model-loader-banner" class="card banner hidden">
       <div class="banner-text">
-        <strong>Load ONNX Models Locally</strong>
+        <strong>Load AI Files Locally</strong>
         <p>
-          Place <code>hinet_encoder.onnx</code> and <code>hinet_decoder.onnx</code> inside
-          <code>web/models/</code> for automatic loading, or pick them directly from your computer below
+          Select <code>hinet_encoder.onnx</code> and <code>hinet_decoder.onnx</code> from your device
           (nothing is ever uploaded).
         </p>
       </div>
       <div class="banner-actions">
         <label class="btn btn-secondary">
-          <span id="enc-file-label">Select hinet_encoder.onnx</span>
+          <span id="enc-file-label">Select Encoder (.onnx)</span>
           <input id="encoder-file-input" type="file" accept=".onnx" hidden />
         </label>
         <label class="btn btn-secondary">
-          <span id="dec-file-label">Select hinet_decoder.onnx</span>
+          <span id="dec-file-label">Select Decoder (.onnx)</span>
           <input id="decoder-file-input" type="file" accept=".onnx" hidden />
         </label>
       </div>
     </section>
 
-    <!-- Privacy & Spec Strip -->
-    <section class="spec-strip">
-      <div class="spec-item"><span>Architecture</span><strong>HiNet (Haar DWT + 8 InvBlocks)</strong></div>
-      <div class="spec-item"><span>Resolution</span><strong>Dynamic H×W (224–768 px · 24 bpp)</strong></div>
-      <div class="spec-item"><span>Benchmark</span><strong>40.4 dB Cover · 36.6 dB PNG Reveal</strong></div>
-      <div class="spec-item"><span>Privacy</span><strong>Zero Server · Runs Offline</strong></div>
+    <!-- Simple 3-Step Guide -->
+    <section class="steps-strip">
+      <div class="step-item">
+        <span class="step-num">1</span>
+        <div>
+          <strong>Pick two photos</strong>
+          <p>Choose a normal outer photo and a secret photo to hide inside it.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <span class="step-num">2</span>
+        <div>
+          <strong>Download &amp; send as a File</strong>
+          <p>Share the saved <code>.png</code> as a Document/File so WhatsApp doesn't compress it.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <span class="step-num">3</span>
+        <div>
+          <strong>Reveal anytime</strong>
+          <p>Open the <em>Reveal</em> tab and drop the PNG to uncover the hidden photo.</p>
+        </div>
+      </div>
     </section>
 
     <!-- Mode Tabs -->
     <nav class="tabs" role="tablist">
       <button id="tab-hide" class="tab active" role="tab" aria-selected="true" data-tab="hide">
-        Hide Secret Image
+        🔒 Hide a Photo
       </button>
       <button id="tab-reveal" class="tab" role="tab" aria-selected="false" data-tab="reveal">
-        Reveal from Stego PNG
+        ✨ Reveal a Hidden Photo
       </button>
     </nav>
 
     <!-- HIDE PANEL -->
     <main id="panel-hide" class="panel active">
-      <!-- Resolution & Aspect Ratio Bar -->
-      <section class="card controls-bar">
-        <div class="control-group">
-          <label for="resolution-select">Max Resolution</label>
-          <select id="resolution-select" class="select">
-            <option value="224">224 px (Fastest)</option>
-            <option value="384">384 px (Balanced)</option>
-            <option value="512" selected>512 px (HD · Recommended)</option>
-            <option value="768">768 px (Sharp Documents)</option>
-          </select>
-        </div>
-
-        <div class="control-group">
-          <label for="aspect-select">Aspect Ratio</label>
-          <select id="aspect-select" class="select">
-            <option value="secret" selected>Match Secret (No Crop · Best for Docs)</option>
-            <option value="cover">Match Cover (No Crop)</option>
-            <option value="square">Square 1:1 (Center Crop)</option>
-          </select>
-        </div>
-
-        <div class="control-group dims-readout">
-          <span>Output Size</span>
-          <strong id="target-dims-label">512 × 512 px</strong>
-        </div>
-      </section>
-
       <div class="upload-grid">
-        <!-- Cover Image -->
+        <!-- Outer / Cover Image -->
         <div class="card dropzone" id="cover-dropzone">
           <div class="card-head">
-            <h2>1. Cover Image</h2>
-            <span class="hint">Visible carrier image</span>
+            <h2>1. Outer Photo</h2>
+            <span class="hint">What everyone else sees</span>
           </div>
           <label class="drop-area" for="cover-input">
             <canvas id="cover-preview" width="224" height="224" class="preview-canvas hidden"></canvas>
             <div id="cover-placeholder" class="placeholder">
               <span class="icon">🖼</span>
-              <span>Drop cover image or <u>browse</u></span>
-              <small>Scaled cleanly to selected resolution</small>
+              <span>Tap or drop a normal photo</span>
+              <small>Any JPG, PNG, or WebP</small>
             </div>
             <input id="cover-input" type="file" accept="image/*" hidden />
           </label>
@@ -115,57 +104,89 @@
         <!-- Secret Image -->
         <div class="card dropzone" id="secret-dropzone">
           <div class="card-head">
-            <h2>2. Secret Image</h2>
-            <span class="hint">Hidden 24-bit RGB payload</span>
+            <h2>2. Secret Photo</h2>
+            <span class="hint">Hidden invisibly inside</span>
           </div>
           <label class="drop-area" for="secret-input">
             <canvas id="secret-preview" width="224" height="224" class="preview-canvas hidden"></canvas>
             <div id="secret-placeholder" class="placeholder">
               <span class="icon">🔒</span>
-              <span>Drop secret image or <u>browse</u></span>
-              <small>Documents & photos preserved uncropped</small>
+              <span>Tap or drop your secret photo</span>
+              <small>Never uploaded — stays on your device</small>
             </div>
             <input id="secret-input" type="file" accept="image/*" hidden />
           </label>
         </div>
       </div>
 
+      <!-- Collapsible Quality Settings -->
+      <details class="advanced-box">
+        <summary>Quality &amp; Size Options (<span id="target-dims-label">512 × 512 px</span>)</summary>
+        <div class="controls-bar">
+          <div class="control-group">
+            <label for="resolution-select">Image Sharpness</label>
+            <select id="resolution-select" class="select">
+              <option value="224">Fast (224 px)</option>
+              <option value="384">Standard (384 px)</option>
+              <option value="512" selected>High Quality (512 px · Recommended)</option>
+              <option value="768">Extra Sharp (768 px · Best for Text)</option>
+            </select>
+          </div>
+
+          <div class="control-group">
+            <label for="aspect-select">Photo Shape</label>
+            <select id="aspect-select" class="select">
+              <option value="secret" selected>Match Secret Photo (No Cropping)</option>
+              <option value="cover">Match Outer Photo (No Cropping)</option>
+              <option value="square">Square (1:1)</option>
+            </select>
+          </div>
+        </div>
+      </details>
+
       <div class="action-bar">
-        <button id="encode-btn" class="btn btn-primary" disabled>
-          Encode Secret into Cover
+        <button id="encode-btn" class="btn btn-primary btn-lg" disabled>
+          Hide Secret Photo
         </button>
-        <span id="encode-status" class="status-text">Upload both Cover & Secret images to encode.</span>
+        <span id="encode-status" class="status-text">Pick both photos above to get started.</span>
       </div>
 
       <!-- Encode Results -->
       <section id="encode-results" class="card results hidden">
         <div class="results-head">
-          <h2>Encoded Output (Lossless 8-Bit PNG)</h2>
-          <div class="metrics">
-            <span id="metric-psnr" class="metric-pill">Cover → Stego PSNR: —</span>
-            <span id="metric-enc-time" class="metric-pill">Time: —</span>
+          <div>
+            <h2>Your Photo is Ready!</h2>
+            <p class="tip-line">
+              💡 <strong>Important:</strong> When sending on WhatsApp or Telegram, attach it as a
+              <strong>Document / File</strong> (not a normal photo) so the hidden image isn't erased.
+            </p>
           </div>
         </div>
 
-        <div class="result-grid">
-          <div class="result-card">
-            <h3>Stego Image (8-bit PNG)</h3>
-            <canvas id="stego-canvas" width="224" height="224" class="output-canvas"></canvas>
-            <div class="result-actions">
-              <button id="download-stego-btn" class="btn btn-primary">Download stego.png</button>
-              <button id="send-to-reveal-btn" class="btn btn-secondary">Test PNG Round-Trip →</button>
-            </div>
+        <div class="single-result">
+          <canvas id="stego-canvas" width="224" height="224" class="output-canvas"></canvas>
+          <div class="result-actions">
+            <button id="download-stego-btn" class="btn btn-primary btn-lg">⬇ Download Secret PNG</button>
+            <button id="send-to-reveal-btn" class="btn btn-secondary">Test Reveal →</button>
           </div>
+        </div>
 
-          <div class="result-card">
+        <!-- Optional Technical Inspector -->
+        <details class="advanced-box nested">
+          <summary>Inspect Invisible Changes (Technical Details)</summary>
+          <div class="tech-inspector">
+            <div class="metrics">
+              <span id="metric-psnr" class="metric-pill">Quality: —</span>
+              <span id="metric-enc-time" class="metric-pill">Time: —</span>
+            </div>
             <div class="residual-head">
-              <h3>Residual <span id="gain-label">10×</span> |Cover − Stego|</h3>
-              <input id="residual-gain" type="range" min="1" max="25" value="10" aria-label="Residual amplification" />
+              <span>Difference Amplified <strong id="gain-label">10×</strong></span>
+              <input id="residual-gain" type="range" min="1" max="25" value="10" aria-label="Difference amplification" />
             </div>
             <canvas id="residual-canvas" width="224" height="224" class="output-canvas"></canvas>
-            <p class="caption">Amplified pixel difference showing high-frequency wavelet hiding.</p>
+            <p class="caption">Shows where the hidden photo is subtly woven into the outer photo.</p>
           </div>
-        </div>
+        </details>
       </section>
     </main>
 
@@ -174,46 +195,46 @@
       <div class="reveal-grid">
         <div class="card dropzone" id="stego-dropzone">
           <div class="card-head">
-            <h2>1. Stego PNG Image</h2>
-            <span id="stego-in-dims" class="hint">Auto-detects exact PNG size</span>
+            <h2>1. Upload the PNG Sent to You</h2>
+            <span id="stego-in-dims" class="hint">Must be the original .png file</span>
           </div>
           <label class="drop-area" for="stego-input">
             <canvas id="stego-in-preview" width="224" height="224" class="preview-canvas hidden"></canvas>
             <div id="stego-in-placeholder" class="placeholder">
-              <span class="icon">🕵️</span>
-              <span>Drop stego .png or <u>browse</u></span>
-              <small>Exact 8-bit pixel read (no resampling)</small>
+              <span class="icon">📩</span>
+              <span>Tap or drop the .png photo here</span>
+              <small>Everything happens privately on your device</small>
             </div>
             <input id="stego-input" type="file" accept="image/png,image/*" hidden />
           </label>
           <div class="action-bar compact">
-            <button id="decode-btn" class="btn btn-primary" disabled>Reveal Hidden Image</button>
-            <span id="decode-status" class="status-text">Upload a stego PNG to decode.</span>
+            <button id="decode-btn" class="btn btn-primary btn-lg" disabled>Reveal Hidden Photo</button>
+            <span id="decode-status" class="status-text">Upload the PNG to see what's inside.</span>
           </div>
         </div>
 
         <div class="card reveal-output-card">
           <div class="card-head">
-            <h2>2. Revealed Secret Image</h2>
+            <h2>2. Hidden Photo Revealed</h2>
             <span id="metric-dec-time" class="metric-pill hidden">Time: —</span>
           </div>
           <div class="output-wrap">
             <canvas id="revealed-canvas" width="224" height="224" class="output-canvas hidden"></canvas>
             <div id="revealed-placeholder" class="placeholder static">
               <span class="icon">✨</span>
-              <span>Revealed secret will appear here</span>
+              <span>The secret photo will appear here</span>
             </div>
           </div>
           <div class="result-actions">
-            <button id="download-revealed-btn" class="btn btn-primary" disabled>Download revealed.png</button>
+            <button id="download-revealed-btn" class="btn btn-primary" disabled>⬇ Save Revealed Photo</button>
           </div>
         </div>
       </div>
     </main>
 
     <footer class="footer">
-      <span>Powered by PyTorch HiNet → ONNX Runtime Web (WebGPU / WASM)</span>
-      <button id="toggle-loader-btn" class="link-btn" type="button">Change local .onnx models</button>
+      <span>🔒 100% Private — Runs completely on your device. No photos are ever uploaded.</span>
+      <button id="toggle-loader-btn" class="link-btn" type="button">Load custom .onnx files</button>
     </footer>
   </div>
 

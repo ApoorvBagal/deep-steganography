@@ -130,13 +130,13 @@ function updateModelBadges() {
   const hasDec = Boolean(state.decoderSession);
 
   if (hasEnc && hasDec) {
-    setBadge(el.modelBadge, "Models: Ready (Encoder + Decoder)", "ok");
+    setBadge(el.modelBadge, "Ready ✓ · 100% Private", "ok");
     el.loaderBanner.classList.add("hidden");
   } else if (hasEnc || hasDec) {
-    const which = hasEnc ? "Encoder only" : "Decoder only";
-    setBadge(el.modelBadge, `Models: ${which}`, "warn");
+    const which = hasEnc ? "Hide ready" : "Reveal ready";
+    setBadge(el.modelBadge, which, "warn");
   } else {
-    setBadge(el.modelBadge, "Models: Not Loaded", "warn");
+    setBadge(el.modelBadge, "Models not loaded", "warn");
     el.loaderBanner.classList.remove("hidden");
   }
 
@@ -427,19 +427,19 @@ function updateButtonStates() {
   el.downloadRevealedBtn.disabled = !state.hasRevealed;
 
   if (!state.encoderSession) {
-    el.encodeStatus.textContent = "Load hinet_encoder.onnx above to enable encoding.";
+    el.encodeStatus.textContent = "Still loading — please wait a second…";
   } else if (!state.coverImageData || !state.secretImageData) {
-    el.encodeStatus.textContent = "Upload both Cover & Secret images to encode.";
+    el.encodeStatus.textContent = "Pick both photos above to get started.";
   } else if (!state.busy) {
-    el.encodeStatus.textContent = `Ready to encode at ${state.targetW} × ${state.targetH} px locally.`;
+    el.encodeStatus.textContent = "Ready! Tap the button to hide your secret photo.";
   }
 
   if (!state.decoderSession) {
-    el.decodeStatus.textContent = "Load hinet_decoder.onnx above to enable decoding.";
+    el.decodeStatus.textContent = "Still loading — please wait a second…";
   } else if (!state.stegoInImageData) {
-    el.decodeStatus.textContent = "Upload a lossless stego .png to reveal.";
+    el.decodeStatus.textContent = "Upload the PNG sent to you to see what's inside.";
   } else if (!state.busy) {
-    el.decodeStatus.textContent = `Ready to reveal (${state.stegoInImageData.width} × ${state.stegoInImageData.height} px).`;
+    el.decodeStatus.textContent = "Ready! Tap Reveal to uncover the hidden photo.";
   }
 }
 
@@ -456,7 +456,7 @@ async function runEncode() {
 
   state.busy = true;
   updateButtonStates();
-  el.encodeStatus.textContent = `Encoding ${state.targetW}×${state.targetH} on ${state.activeBackend}…`;
+  el.encodeStatus.textContent = "Hiding your secret photo… (takes ~1–3 seconds)";
 
   try {
     const coverTensor = imageDataToTensor(state.coverImageData);
@@ -483,7 +483,7 @@ async function runEncode() {
     el.metricEncTime.textContent = `${stegoImageData.width}×${stegoImageData.height} · ${elapsed.toFixed(0)} ms (${state.activeBackend})`;
 
     el.encodeResults.classList.remove("hidden");
-    el.encodeStatus.textContent = "Encoded! Download as lossless .png (do not convert to JPEG).";
+    el.encodeStatus.textContent = "Done! Download the PNG below — your secret is safely hidden inside.";
   } catch (err) {
     console.error("Encoding failed:", err);
     el.encodeStatus.textContent = formatModelError(err, "hinet_encoder");
@@ -498,8 +498,7 @@ async function runDecode() {
 
   state.busy = true;
   updateButtonStates();
-  const { width, height } = state.stegoInImageData;
-  el.decodeStatus.textContent = `Decoding ${width}×${height} on ${state.activeBackend}…`;
+  el.decodeStatus.textContent = "Uncovering the hidden photo…";
 
   try {
     const stegoTensor = imageDataToTensor(state.stegoInImageData);
@@ -522,7 +521,7 @@ async function runDecode() {
     el.metricDecTime.textContent = `${revealedImageData.width}×${revealedImageData.height} · ${elapsed.toFixed(0)} ms (${state.activeBackend})`;
     el.metricDecTime.classList.remove("hidden");
     state.hasRevealed = true;
-    el.decodeStatus.textContent = "Hidden image revealed cleanly!";
+    el.decodeStatus.textContent = "Hidden photo revealed!";
   } catch (err) {
     console.error("Decoding failed:", err);
     el.decodeStatus.textContent = formatModelError(err, "hinet_decoder");
@@ -588,7 +587,7 @@ async function handleStegoFile(fileOrBlob) {
   const w = toEven(img.naturalWidth);
   const h = toEven(img.naturalHeight);
   state.stegoInImageData = drawImageToCanvas(img, el.stegoInPreview, w, h, { exact: true });
-  el.stegoInDims.textContent = `${w} × ${h} px (lossless 1:1)`;
+  el.stegoInDims.textContent = `${w} × ${h} px · Ready`;
   el.stegoInPreview.classList.remove("hidden");
   el.stegoInPlaceholder.classList.add("hidden");
   updateButtonStates();
