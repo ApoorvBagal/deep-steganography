@@ -26,6 +26,8 @@ const state = {
   targetW: 512,
   targetH: 512,
   stegoOutImageData: null,
+  stegoPngBlob: null,
+  revealedPngBlob: null,
   stegoInImageData: null,
   hasRevealed: false,
   busy: false,
@@ -404,17 +406,38 @@ function renderResidual(coverImg, stegoImg, gain, canvas) {
 }
 
 function canvasToPngBlob(canvas) {
-  return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("Canvas toBlob returned null"));
+    }, "image/png");
+  });
 }
 
-async function downloadCanvasPng(canvas, filename) {
-  const blob = await canvasToPngBlob(canvas);
-  const url = URL.createObjectURL(blob);
+function triggerDownload(blobOrDataUrl, filename) {
+  const isBlob = blobOrDataUrl instanceof Blob;
+  const url = isBlob ? URL.createObjectURL(blobOrDataUrl) : blobOrDataUrl;
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
+  a.rel = "noopener";
+  a.style.display = "none";
+  document.body.appendChild(a);
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  document.body.removeChild(a);
+  if (isBlob) {
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+}
+
+function downloadCanvasSync(canvas, cachedBlob, filename) {
+  if (cachedBlob) {
+    triggerDownload(cachedBlob, filename);
+    return;
+  }
+  // Synchronous fallback (preserves user-click gesture on all browsers)
+  const dataUrl = canvas.toDataURL("image/png");
+  triggerDownload(dataUrl, filename);
 }
 
 // ---------------------------------------------------------------------------
@@ -476,6 +499,7 @@ async function runEncode() {
     el.stegoCanvas.width = stegoImageData.width;
     el.stegoCanvas.height = stegoImageData.height;
     el.stegoCanvas.getContext("2d").putImageData(stegoImageData, 0, 0);
+    state.stegoPngBlob = await canvasToPngBlob(el.stegoCanvas);
     renderResidual(state.coverImageData, stegoImageData, Number(el.residualGain.value), el.residualCanvas);
 
     const psnr = computePsnr(state.coverImageData, stegoImageData);
@@ -515,6 +539,7 @@ async function runDecode() {
     el.revealedCanvas.width = revealedImageData.width;
     el.revealedCanvas.height = revealedImageData.height;
     el.revealedCanvas.getContext("2d").putImageData(revealedImageData, 0, 0);
+    state.revealedPngBlob = await canvasToPngBlob(el.revealedCanvas);
     el.revealedCanvas.classList.remove("hidden");
     el.revealedPlaceholder.classList.add("hidden");
 
@@ -617,12 +642,16 @@ el.residualGain.addEventListener("input", () => {
   }
 });
 
-el.downloadStegoBtn.addEventListener("click", () => downloadCanvasPng(el.stegoCanvas, "hinet_stego.png"));
-el.downloadRevealedBtn.addEventListener("click", () => downloadCanvasPng(el.revealedCanvas, "hinet_revealed.png"));
+el.downloadStegoBtn.addEventListener("click", () => {
+  downloadCanvasSync(el.stegoCanvas, state.stegoPngBlob, "hidden_photo.png");
+});
+el.downloadRevealedBtn.addEventListener("click", () => {
+  downloadCanvasSync(el.revealedCanvas, state.revealedPngBlob, "revealed_photo.png");
+});
 
 el.sendToRevealBtn.addEventListener("click", async () => {
-  // Real lossless 8-bit PNG round-trip: serialize canvas -> PNG Blob -> reload -> decode
-  const pngBlob = await canvasToPngBlob(el.stegoCanvas);
+  // Real lossless 8-bit PNG round-trip: use exact PNG Blob -> reload -> decode
+  const pngBlob = state.stegoPngBlob || (await canvasToPngBlob(el.stegoCanvas));
   await handleStegoFile(pngBlob);
   switchTab("reveal");
   if (state.decoderSession) {
