@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HiNet Deep Steganography — Client-Side WebGPU</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="header">
+      <div class="brand">
+        <div class="logo-mark" aria-hidden="true">◈</div>
+        <div>
+          <h1>HiNet Deep Steganography</h1>
+          <p class="subtitle">24 bpp RGB-in-RGB Image Hiding · 100% Local in Your Browser</p>
+        </div>
+      </div>
+
+      <div class="status-cluster">
+        <span id="backend-badge" class="badge badge-neutral">Backend: Initializing…</span>
+        <span id="model-badge" class="badge badge-warn">Models: Loading…</span>
+      </div>
+    </header>
+
+    <!-- Model Loader Banner (auto-hides if ./models/*.onnx load cleanly) -->
+    <section id="model-loader-banner" class="card banner hidden">
+      <div class="banner-text">
+        <strong>Load ONNX Models Locally</strong>
+        <p>
+          Place <code>hinet_encoder.onnx</code> and <code>hinet_decoder.onnx</code> inside
+          <code>web/models/</code> for automatic loading, or pick them directly from your computer below
+          (nothing is ever uploaded).
+        </p>
+      </div>
+      <div class="banner-actions">
+        <label class="btn btn-secondary">
+          <span id="enc-file-label">Select hinet_encoder.onnx</span>
+          <input id="encoder-file-input" type="file" accept=".onnx" hidden />
+        </label>
+        <label class="btn btn-secondary">
+          <span id="dec-file-label">Select hinet_decoder.onnx</span>
+          <input id="decoder-file-input" type="file" accept=".onnx" hidden />
+        </label>
+      </div>
+    </section>
+
+    <!-- Privacy & Spec Strip -->
+    <section class="spec-strip">
+      <div class="spec-item"><span>Architecture</span><strong>HiNet (Haar DWT + 8 InvBlocks)</strong></div>
+      <div class="spec-item"><span>Resolution</span><strong>Dynamic H×W (224–768 px · 24 bpp)</strong></div>
+      <div class="spec-item"><span>Benchmark</span><strong>40.4 dB Cover · 36.6 dB PNG Reveal</strong></div>
+      <div class="spec-item"><span>Privacy</span><strong>Zero Server · Runs Offline</strong></div>
+    </section>
+
+    <!-- Mode Tabs -->
+    <nav class="tabs" role="tablist">
+      <button id="tab-hide" class="tab active" role="tab" aria-selected="true" data-tab="hide">
+        Hide Secret Image
+      </button>
+      <button id="tab-reveal" class="tab" role="tab" aria-selected="false" data-tab="reveal">
+        Reveal from Stego PNG
+      </button>
+    </nav>
+
+    <!-- HIDE PANEL -->
+    <main id="panel-hide" class="panel active">
+      <!-- Resolution & Aspect Ratio Bar -->
+      <section class="card controls-bar">
+        <div class="control-group">
+          <label for="resolution-select">Max Resolution</label>
+          <select id="resolution-select" class="select">
+            <option value="224">224 px (Fastest)</option>
+            <option value="384">384 px (Balanced)</option>
+            <option value="512" selected>512 px (HD · Recommended)</option>
+            <option value="768">768 px (Sharp Documents)</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <label for="aspect-select">Aspect Ratio</label>
+          <select id="aspect-select" class="select">
+            <option value="secret" selected>Match Secret (No Crop · Best for Docs)</option>
+            <option value="cover">Match Cover (No Crop)</option>
+            <option value="square">Square 1:1 (Center Crop)</option>
+          </select>
+        </div>
+
+        <div class="control-group dims-readout">
+          <span>Output Size</span>
+          <strong id="target-dims-label">512 × 512 px</strong>
+        </div>
+      </section>
+
+      <div class="upload-grid">
+        <!-- Cover Image -->
+        <div class="card dropzone" id="cover-dropzone">
+          <div class="card-head">
+            <h2>1. Cover Image</h2>
+            <span class="hint">Visible carrier image</span>
+          </div>
+          <label class="drop-area" for="cover-input">
+            <canvas id="cover-preview" width="224" height="224" class="preview-canvas hidden"></canvas>
+            <div id="cover-placeholder" class="placeholder">
+              <span class="icon">🖼</span>
+              <span>Drop cover image or <u>browse</u></span>
+              <small>Scaled cleanly to selected resolution</small>
+            </div>
+            <input id="cover-input" type="file" accept="image/*" hidden />
+          </label>
+        </div>
+
+        <!-- Secret Image -->
+        <div class="card dropzone" id="secret-dropzone">
+          <div class="card-head">
+            <h2>2. Secret Image</h2>
+            <span class="hint">Hidden 24-bit RGB payload</span>
+          </div>
+          <label class="drop-area" for="secret-input">
+            <canvas id="secret-preview" width="224" height="224" class="preview-canvas hidden"></canvas>
+            <div id="secret-placeholder" class="placeholder">
+              <span class="icon">🔒</span>
+              <span>Drop secret image or <u>browse</u></span>
+              <small>Documents & photos preserved uncropped</small>
+            </div>
+            <input id="secret-input" type="file" accept="image/*" hidden />
+          </label>
+        </div>
+      </div>
+
+      <div class="action-bar">
+        <button id="encode-btn" class="btn btn-primary" disabled>
+          Encode Secret into Cover
+        </button>
+        <span id="encode-status" class="status-text">Upload both Cover & Secret images to encode.</span>
+      </div>
+
+      <!-- Encode Results -->
+      <section id="encode-results" class="card results hidden">
+        <div class="results-head">
+          <h2>Encoded Output (Lossless 8-Bit PNG)</h2>
+          <div class="metrics">
+            <span id="metric-psnr" class="metric-pill">Cover → Stego PSNR: —</span>
+            <span id="metric-enc-time" class="metric-pill">Time: —</span>
+          </div>
+        </div>
+
+        <div class="result-grid">
+          <div class="result-card">
+            <h3>Stego Image (8-bit PNG)</h3>
+            <canvas id="stego-canvas" width="224" height="224" class="output-canvas"></canvas>
+            <div class="result-actions">
+              <button id="download-stego-btn" class="btn btn-primary">Download stego.png</button>
+              <button id="send-to-reveal-btn" class="btn btn-secondary">Test PNG Round-Trip →</button>
+            </div>
+          </div>
+
+          <div class="result-card">
+            <div class="residual-head">
+              <h3>Residual <span id="gain-label">10×</span> |Cover − Stego|</h3>
+              <input id="residual-gain" type="range" min="1" max="25" value="10" aria-label="Residual amplification" />
+            </div>
+            <canvas id="residual-canvas" width="224" height="224" class="output-canvas"></canvas>
+            <p class="caption">Amplified pixel difference showing high-frequency wavelet hiding.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- REVEAL PANEL -->
+    <main id="panel-reveal" class="panel hidden">
+      <div class="reveal-grid">
+        <div class="card dropzone" id="stego-dropzone">
+          <div class="card-head">
+            <h2>1. Stego PNG Image</h2>
+            <span id="stego-in-dims" class="hint">Auto-detects exact PNG size</span>
+          </div>
+          <label class="drop-area" for="stego-input">
+            <canvas id="stego-in-preview" width="224" height="224" class="preview-canvas hidden"></canvas>
+            <div id="stego-in-placeholder" class="placeholder">
+              <span class="icon">🕵️</span>
+              <span>Drop stego .png or <u>browse</u></span>
+              <small>Exact 8-bit pixel read (no resampling)</small>
+            </div>
+            <input id="stego-input" type="file" accept="image/png,image/*" hidden />
+          </label>
+          <div class="action-bar compact">
+            <button id="decode-btn" class="btn btn-primary" disabled>Reveal Hidden Image</button>
+            <span id="decode-status" class="status-text">Upload a stego PNG to decode.</span>
+          </div>
+        </div>
+
+        <div class="card reveal-output-card">
+          <div class="card-head">
+            <h2>2. Revealed Secret Image</h2>
+            <span id="metric-dec-time" class="metric-pill hidden">Time: —</span>
+          </div>
+          <div class="output-wrap">
+            <canvas id="revealed-canvas" width="224" height="224" class="output-canvas hidden"></canvas>
+            <div id="revealed-placeholder" class="placeholder static">
+              <span class="icon">✨</span>
+              <span>Revealed secret will appear here</span>
+            </div>
+          </div>
+          <div class="result-actions">
+            <button id="download-revealed-btn" class="btn btn-primary" disabled>Download revealed.png</button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <footer class="footer">
+      <span>Powered by PyTorch HiNet → ONNX Runtime Web (WebGPU / WASM)</span>
+      <button id="toggle-loader-btn" class="link-btn" type="button">Change local .onnx models</button>
+    </footer>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
