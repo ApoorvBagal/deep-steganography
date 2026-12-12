@@ -58,8 +58,8 @@
       <div class="step-item">
         <span class="step-num">2</span>
         <div>
-          <strong>Download &amp; send as a File</strong>
-          <p>Share the saved <code>.png</code> as a Document/File so WhatsApp doesn't compress it.</p>
+          <strong>Save &amp; share as a File</strong>
+          <p>Share the saved <code>.png</code> as a file/document so messaging apps don't compress it.</p>
         </div>
       </div>
       <div class="step-item">
@@ -73,16 +73,16 @@
 
     <!-- Mode Tabs -->
     <nav class="tabs" role="tablist">
-      <button id="tab-reveal" class="tab active" role="tab" aria-selected="true" data-tab="reveal">
-        ✨ Reveal a Hidden Photo
-      </button>
-      <button id="tab-hide" class="tab" role="tab" aria-selected="false" data-tab="hide">
+      <button id="tab-hide" class="tab active" role="tab" aria-selected="true" data-tab="hide">
         🔒 Hide a Photo
+      </button>
+      <button id="tab-reveal" class="tab" role="tab" aria-selected="false" data-tab="reveal">
+        ✨ Reveal a Hidden Photo
       </button>
     </nav>
 
     <!-- HIDE PANEL -->
-    <main id="panel-hide" class="panel hidden">
+    <main id="panel-hide" class="panel active">
       <div class="upload-grid">
         <!-- Outer / Cover Image -->
         <div class="card dropzone" id="cover-dropzone">
@@ -157,8 +157,8 @@
           <div>
             <h2>Your Photo is Ready!</h2>
             <p class="tip-line">
-              💡 <strong>Important:</strong> When sending on WhatsApp or Telegram, attach it as a
-              <strong>Document / File</strong> (not a normal photo) so the hidden image isn't erased.
+              💡 <strong>Tip:</strong> When sharing through messaging apps, send this <code>.png</code> as a
+              <strong>file / document</strong> (without image compression) so the hidden photo stays intact.
             </p>
           </div>
         </div>
@@ -191,7 +191,7 @@
     </main>
 
     <!-- REVEAL PANEL -->
-    <main id="panel-reveal" class="panel active">
+    <main id="panel-reveal" class="panel hidden">
       <div class="reveal-grid">
         <div class="card dropzone" id="stego-dropzone">
           <div class="card-head">
