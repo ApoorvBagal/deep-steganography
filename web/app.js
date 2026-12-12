@@ -1,12 +1,14 @@
 /**
- * HiNet Deep Steganography — 100% Client-Side ONNX Runtime Web (WebGPU / WASM)
+ * HiNet Deep Steganography — Client-Side ONNX Runtime Web (WebGPU / WASM)
  *
- * Dynamic-resolution model contract (any even H, W):
- *   hinet_encoder.onnx: cover [1, 3, H, W], secret [1, 3, H, W] -> stego [1, 3, H, W]
- *   hinet_decoder.onnx: stego [1, 3, H, W] -> revealed [1, 3, H, W]
+ * Dynamic-resolution model contract (16x16 MCU aligned H, W for 4:2:0 JPEG + Haar DWT):
+ *   encoder.onnx: cover [1, 3, H, W], secret [1, 3, H, W] -> stego [1, 3, H, W]
+ *   decoder.onnx: stego [1, 3, H, W] -> revealed [1, 3, H, W]
  * All tensors are float32 in [0.0, 1.0], NCHW RGB.
  */
 
+const JPEG_ENCODER_URL = "./models/hinet_jpeg_encoder.onnx";
+const JPEG_DECODER_URL = "./models/hinet_jpeg_decoder.onnx";
 const DEFAULT_ENCODER_URL = "./models/hinet_encoder.onnx";
 const DEFAULT_DECODER_URL = "./models/hinet_decoder.onnx";
 
@@ -14,11 +16,13 @@ if (window.ort) {
   ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
 }
 
-// Application state
 const state = {
   encoderSession: null,
   decoderSession: null,
-  activeBackend: "initializing",
+  activeBackend: "BOOT",
+  modelProfile: "Custom",
+  activeTab: "hide",
+  activeView: "stego",
   coverImgObj: null,
   secretImgObj: null,
   coverImageData: null,
@@ -33,10 +37,10 @@ const state = {
   busy: false,
 };
 
-// DOM references
 const el = {
   backendBadge: document.getElementById("backend-badge"),
   modelBadge: document.getElementById("model-badge"),
+  modelBadgeText: document.getElementById("model-badge-text"),
   loaderBanner: document.getElementById("model-loader-banner"),
   toggleLoaderBtn: document.getElementById("toggle-loader-btn"),
   encoderFileInput: document.getElementById("encoder-file-input"),
@@ -56,23 +60,33 @@ const el = {
   coverInput: document.getElementById("cover-input"),
   coverPreview: document.getElementById("cover-preview"),
   coverPlaceholder: document.getElementById("cover-placeholder"),
+  coverMeta: document.getElementById("cover-meta"),
 
   secretDropzone: document.getElementById("secret-dropzone"),
   secretInput: document.getElementById("secret-input"),
   secretPreview: document.getElementById("secret-preview"),
   secretPlaceholder: document.getElementById("secret-placeholder"),
+  secretMeta: document.getElementById("secret-meta"),
 
   encodeBtn: document.getElementById("encode-btn"),
   encodeStatus: document.getElementById("encode-status"),
   encodeResults: document.getElementById("encode-results"),
-  metricPsnr: document.getElementById("metric-psnr"),
-  metricEncTime: document.getElementById("metric-enc-time"),
+  viewBtns: document.querySelectorAll(".view-btn"),
   stegoCanvas: document.getElementById("stego-canvas"),
+  coverCompareCanvas: document.getElementById("cover-compare-canvas"),
   residualCanvas: document.getElementById("residual-canvas"),
+  residualToolbar: document.getElementById("residual-toolbar"),
   residualGain: document.getElementById("residual-gain"),
   gainLabel: document.getElementById("gain-label"),
+
+  metricPsnr: document.getElementById("metric-psnr"),
+  metricDims: document.getElementById("metric-dims"),
+  metricEncTime: document.getElementById("metric-enc-time"),
+  metricProfile: document.getElementById("metric-profile"),
+  shareGuidance: document.getElementById("share-guidance"),
   downloadStegoBtn: document.getElementById("download-stego-btn"),
   sendToRevealBtn: document.getElementById("send-to-reveal-btn"),
+  testJpegRevealBtn: document.getElementById("test-jpeg-reveal-btn"),
 
   stegoDropzone: document.getElementById("stego-dropzone"),
   stegoInput: document.getElementById("stego-input"),
@@ -109,7 +123,7 @@ async function createSession(source) {
         executionProviders: ["webgpu"],
         graphOptimizationLevel: "all",
       });
-      return { session, backend: "WebGPU" };
+      return { session, backend: "WEBGPU" };
     } catch (err) {
       console.warn("WebGPU session creation failed, falling back to WASM:", err);
     }
@@ -119,12 +133,25 @@ async function createSession(source) {
     executionProviders: ["wasm"],
     graphOptimizationLevel: "all",
   });
-  return { session, backend: "WASM (CPU)" };
+  return { session, backend: "WASM" };
 }
 
-function setBadge(node, text, kind) {
-  node.textContent = text;
-  node.className = `badge badge-${kind}`;
+function setStatusReadout(text, kind) {
+  el.modelBadgeText.textContent = text;
+  el.modelBadge.className = `status-readout status-${kind}`;
+}
+
+function syncShareGuidance() {
+  const isJpeg = state.modelProfile === "JPEG-Proof";
+  if (el.metricProfile) {
+    el.metricProfile.textContent = isJpeg ? "JPEG-PROOF" : state.modelProfile.toUpperCase();
+  }
+  if (el.shareGuidance) {
+    el.shareGuidance.classList.toggle("jpeg-ready", isJpeg);
+    el.shareGuidance.textContent = isJpeg
+      ? "JPEG-hardened weights active — survives standard Q≥70 messaging compression, or share as PNG for lossless fidelity."
+      : "Lossless weights active — share the PNG as an uncompressed file/document so messaging apps do not re-encode it.";
+  }
 }
 
 function updateModelBadges() {
@@ -132,57 +159,73 @@ function updateModelBadges() {
   const hasDec = Boolean(state.decoderSession);
 
   if (hasEnc && hasDec) {
-    setBadge(el.modelBadge, "Ready ✓ · 100% Private", "ok");
+    const tag = state.modelProfile === "JPEG-Proof" ? "JPEG-PROOF READY" : "LOSSLESS READY";
+    setStatusReadout(tag, "ok");
     el.loaderBanner.classList.add("hidden");
   } else if (hasEnc || hasDec) {
-    const which = hasEnc ? "Hide ready" : "Reveal ready";
-    setBadge(el.modelBadge, which, "warn");
+    setStatusReadout(hasEnc ? "ENCODER ONLY" : "DECODER ONLY", "warn");
   } else {
-    setBadge(el.modelBadge, "Models not loaded", "warn");
+    setStatusReadout("WEIGHTS REQUIRED", "warn");
     el.loaderBanner.classList.remove("hidden");
   }
 
+  syncShareGuidance();
   updateButtonStates();
 }
 
 async function tryAutoLoadModels() {
   if (!window.ort) {
-    setBadge(el.backendBadge, "ONNX Runtime failed to load", "err");
-    setBadge(el.modelBadge, "Check internet / CDN", "err");
+    el.backendBadge.textContent = "OFFLINE";
+    setStatusReadout("ORT LOAD ERROR", "err");
     return;
   }
 
   const webgpuOk = await hasWebGPU();
-  setBadge(el.backendBadge, `Backend: ${webgpuOk ? "WebGPU" : "WASM (CPU)"}`, webgpuOk ? "ok" : "neutral");
+  el.backendBadge.textContent = webgpuOk ? "WEBGPU" : "WASM";
 
   let anyFailed = false;
 
-  try {
-    const res = await fetch(DEFAULT_ENCODER_URL);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const buf = new Uint8Array(await res.arrayBuffer());
-    const { session, backend } = await createSession(buf);
-    state.encoderSession = session;
-    state.activeBackend = backend;
-    setBadge(el.backendBadge, `Backend: ${backend}`, backend === "WebGPU" ? "ok" : "neutral");
-    el.encFileLabel.textContent = "Encoder loaded ✓";
-  } catch (err) {
-    console.info("Default encoder not found at ./models/hinet_encoder.onnx:", err.message);
-    anyFailed = true;
+  async function fetchModelPair(encUrl, decUrl) {
+    const [encRes, decRes] = await Promise.all([fetch(encUrl), fetch(decUrl)]);
+    if (!encRes.ok || !decRes.ok) {
+      throw new Error(`HTTP ${encRes.status}/${decRes.status}`);
+    }
+    const [encBuf, decBuf] = await Promise.all([encRes.arrayBuffer(), decRes.arrayBuffer()]);
+    return [new Uint8Array(encBuf), new Uint8Array(decBuf)];
   }
 
+  let loadedVariant = null;
+  let encBuf = null;
+  let decBuf = null;
+
   try {
-    const res = await fetch(DEFAULT_DECODER_URL);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const buf = new Uint8Array(await res.arrayBuffer());
-    const { session, backend } = await createSession(buf);
-    state.decoderSession = session;
-    state.activeBackend = backend;
-    setBadge(el.backendBadge, `Backend: ${backend}`, backend === "WebGPU" ? "ok" : "neutral");
-    el.decFileLabel.textContent = "Decoder loaded ✓";
-  } catch (err) {
-    console.info("Default decoder not found at ./models/hinet_decoder.onnx:", err.message);
-    anyFailed = true;
+    [encBuf, decBuf] = await fetchModelPair(JPEG_ENCODER_URL, JPEG_DECODER_URL);
+    loadedVariant = "JPEG-Proof";
+  } catch {
+    try {
+      [encBuf, decBuf] = await fetchModelPair(DEFAULT_ENCODER_URL, DEFAULT_DECODER_URL);
+      loadedVariant = "Lossless";
+    } catch (err) {
+      console.info("No default ONNX model pair found in ./models/:", err.message);
+      anyFailed = true;
+    }
+  }
+
+  if (!anyFailed && encBuf && decBuf) {
+    try {
+      const encLoaded = await createSession(encBuf);
+      const decLoaded = await createSession(decBuf);
+      state.encoderSession = encLoaded.session;
+      state.decoderSession = decLoaded.session;
+      state.activeBackend = decLoaded.backend;
+      state.modelProfile = loadedVariant;
+      el.backendBadge.textContent = decLoaded.backend;
+      el.encFileLabel.textContent = `${loadedVariant} Enc ✓`;
+      el.decFileLabel.textContent = `${loadedVariant} Dec ✓`;
+    } catch (err) {
+      console.error("Failed to initialize ONNX sessions:", err);
+      anyFailed = true;
+    }
   }
 
   if (anyFailed) {
@@ -204,22 +247,31 @@ async function loadLocalModel(file, role) {
       state.decoderSession = session;
     }
     state.activeBackend = backend;
-    setBadge(el.backendBadge, `Backend: ${backend}`, backend === "WebGPU" ? "ok" : "neutral");
+    if (file.name.toLowerCase().includes("jpeg")) {
+      state.modelProfile = "JPEG-Proof";
+    } else if (state.encoderSession && state.decoderSession && state.modelProfile !== "JPEG-Proof") {
+      state.modelProfile = "Lossless";
+    }
+    el.backendBadge.textContent = backend;
     label.textContent = `${file.name} ✓`;
     updateModelBadges();
   } catch (err) {
     console.error(`Failed to load ${role} ONNX model:`, err);
-    label.textContent = `Failed — retry ${role}.onnx`;
-    setBadge(el.modelBadge, `Error loading ${role}`, "err");
+    label.textContent = `Retry ${role}.onnx`;
+    setStatusReadout(`INVALID ${role.toUpperCase()}`, "err");
   }
 }
 
 // ---------------------------------------------------------------------------
-// Dynamic Resolution & Image <-> Tensor Preprocessing (Even W x H RGB NCHW)
+// Dynamic Resolution & Image <-> Tensor Preprocessing
 // ---------------------------------------------------------------------------
 
 function toEven(n) {
   return Math.max(2, Math.floor(n / 2) * 2);
+}
+
+function toMultipleOf16(n) {
+  return Math.max(16, Math.round(n / 16) * 16);
 }
 
 function computeTargetDims() {
@@ -231,15 +283,15 @@ function computeTargetDims() {
   else if (mode === "cover") refImg = state.coverImgObj || state.secretImgObj;
 
   if (!refImg || mode === "square") {
-    return { w: toEven(maxDim), h: toEven(maxDim) };
+    return { w: toMultipleOf16(maxDim), h: toMultipleOf16(maxDim) };
   }
 
   const nw = refImg.naturalWidth;
   const nh = refImg.naturalHeight;
   const scale = maxDim / Math.max(nw, nh);
   return {
-    w: toEven(Math.round(nw * scale)),
-    h: toEven(Math.round(nh * scale)),
+    w: toMultipleOf16(nw * scale),
+    h: toMultipleOf16(nh * scale),
   };
 }
 
@@ -259,12 +311,16 @@ function loadFileToImage(fileOrBlob) {
   });
 }
 
-/**
- * Draws an image onto a canvas of size (w, h).
- * - exact=true: 1:1 bit-exact copy with smoothing off (for lossless stego PNG reveal).
- * - contain=true: fits entire image inside (w, h) with white letterbox (no cropping for documents).
- * - contain=false: aspect-preserving cover-crop (fills entire frame cleanly).
- */
+function formatShortFormat(fileOrBlob) {
+  const type = (fileOrBlob?.type || "").toLowerCase();
+  if (type.includes("png")) return "PNG";
+  if (type.includes("jpeg") || type.includes("jpg")) return "JPEG";
+  if (type.includes("webp")) return "WEBP";
+  const name = fileOrBlob?.name || "";
+  const ext = name.includes(".") ? name.split(".").pop().toUpperCase() : "IMG";
+  return ext.slice(0, 4);
+}
+
 function drawImageToCanvas(img, canvas, w, h, { exact = false, contain = false } = {}) {
   canvas.width = w;
   canvas.height = h;
@@ -320,7 +376,6 @@ function refreshHidePreviews() {
   }
 
   if (state.secretImgObj) {
-    // In "cover" mode, contain secret so document edges are never chopped off
     state.secretImageData = drawImageToCanvas(state.secretImgObj, el.secretPreview, w, h, {
       contain: mode === "cover",
     });
@@ -405,12 +460,16 @@ function renderResidual(coverImg, stegoImg, gain, canvas) {
   canvas.getContext("2d").putImageData(new ImageData(out, width, height), 0, 0);
 }
 
-function canvasToPngBlob(canvas) {
+function canvasToBlob(canvas, mimeType = "image/png", quality) {
   return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (blob) resolve(blob);
-      else reject(new Error("Canvas toBlob returned null"));
-    }, "image/png");
+    canvas.toBlob(
+      (blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error(`Canvas toBlob (${mimeType}) returned null`));
+      },
+      mimeType,
+      quality
+    );
   });
 }
 
@@ -435,13 +494,26 @@ function downloadCanvasSync(canvas, cachedBlob, filename) {
     triggerDownload(cachedBlob, filename);
     return;
   }
-  // Synchronous fallback (preserves user-click gesture on all browsers)
-  const dataUrl = canvas.toDataURL("image/png");
-  triggerDownload(dataUrl, filename);
+  triggerDownload(canvas.toDataURL("image/png"), filename);
 }
 
 // ---------------------------------------------------------------------------
-// Inference Workflows: Hide (Encode) & Reveal (Decode)
+// Output View Switcher (Stego | Original Cover | ResidualDiff)
+// ---------------------------------------------------------------------------
+
+function setOutputView(view) {
+  state.activeView = view;
+  el.viewBtns.forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.view === view);
+  });
+  el.stegoCanvas.classList.toggle("hidden", view !== "stego");
+  el.coverCompareCanvas.classList.toggle("hidden", view !== "cover");
+  el.residualCanvas.classList.toggle("hidden", view !== "residual");
+  el.residualToolbar.classList.toggle("hidden", view !== "residual");
+}
+
+// ---------------------------------------------------------------------------
+// Inference Workflows: Embed (Encode) & Extract (Decode)
 // ---------------------------------------------------------------------------
 
 function updateButtonStates() {
@@ -450,28 +522,28 @@ function updateButtonStates() {
   el.downloadRevealedBtn.disabled = !state.hasRevealed;
 
   if (!state.encoderSession) {
-    el.encodeStatus.textContent = "Still loading — please wait a second…";
+    el.encodeStatus.textContent = "Awaiting encoder weights…";
   } else if (!state.coverImageData || !state.secretImageData) {
-    el.encodeStatus.textContent = "Pick both photos above to get started.";
+    el.encodeStatus.textContent = "Select cover and secret images.";
   } else if (!state.busy) {
-    el.encodeStatus.textContent = "Ready! Tap the button to hide your secret photo.";
+    el.encodeStatus.textContent = "Ready to embed.";
   }
 
   if (!state.decoderSession) {
-    el.decodeStatus.textContent = "Still loading — please wait a second…";
+    el.decodeStatus.textContent = "Awaiting decoder weights…";
   } else if (!state.stegoInImageData) {
-    el.decodeStatus.textContent = "Upload the PNG sent to you to see what's inside.";
+    el.decodeStatus.textContent = "Load a carrier image to extract.";
   } else if (!state.busy) {
-    el.decodeStatus.textContent = "Ready! Tap Reveal to uncover the hidden photo.";
+    el.decodeStatus.textContent = "Ready to extract.";
   }
 }
 
 function formatModelError(err, role) {
   const msg = String(err?.message || err);
   if (msg.includes("Got invalid dimensions") || msg.includes("Expected: 224")) {
-    return `Your ${role}.onnx was exported with fixed 224×224 shape. Re-export with scripts/export_onnx.py for dynamic HD resolution, or set Max Resolution to 224 px.`;
+    return `${role}.onnx has fixed 224×224 dimensions. Re-export with scripts/export_onnx.py or select 224 px.`;
   }
-  return `Error: ${msg}`;
+  return `Inference error: ${msg}`;
 }
 
 async function runEncode() {
@@ -479,7 +551,7 @@ async function runEncode() {
 
   state.busy = true;
   updateButtonStates();
-  el.encodeStatus.textContent = "Hiding your secret photo… (takes ~1–3 seconds)";
+  el.encodeStatus.textContent = "Running forward Haar DWT coupling…";
 
   try {
     const coverTensor = imageDataToTensor(state.coverImageData);
@@ -496,21 +568,30 @@ async function runEncode() {
     const stegoImageData = tensorToImageData(stegoTensor);
     state.stegoOutImageData = stegoImageData;
 
+    // Populate Stego, Cover-Compare, and Residual canvases at identical pixel coords
     el.stegoCanvas.width = stegoImageData.width;
     el.stegoCanvas.height = stegoImageData.height;
     el.stegoCanvas.getContext("2d").putImageData(stegoImageData, 0, 0);
-    state.stegoPngBlob = await canvasToPngBlob(el.stegoCanvas);
+
+    el.coverCompareCanvas.width = state.coverImageData.width;
+    el.coverCompareCanvas.height = state.coverImageData.height;
+    el.coverCompareCanvas.getContext("2d").putImageData(state.coverImageData, 0, 0);
+
+    state.stegoPngBlob = await canvasToBlob(el.stegoCanvas, "image/png");
     renderResidual(state.coverImageData, stegoImageData, Number(el.residualGain.value), el.residualCanvas);
 
     const psnr = computePsnr(state.coverImageData, stegoImageData);
-    el.metricPsnr.textContent = `Cover → Stego PSNR: ${Number.isFinite(psnr) ? psnr.toFixed(2) + " dB" : "∞"}`;
-    el.metricEncTime.textContent = `${stegoImageData.width}×${stegoImageData.height} · ${elapsed.toFixed(0)} ms (${state.activeBackend})`;
+    el.metricPsnr.textContent = Number.isFinite(psnr) ? `${psnr.toFixed(2)} dB` : "∞ dB";
+    el.metricDims.textContent = `${stegoImageData.width} × ${stegoImageData.height}`;
+    el.metricEncTime.textContent = `${elapsed.toFixed(0)} ms · ${state.activeBackend}`;
+    syncShareGuidance();
 
+    setOutputView("stego");
     el.encodeResults.classList.remove("hidden");
-    el.encodeStatus.textContent = "Done! Download the PNG below — your secret is safely hidden inside.";
+    el.encodeStatus.textContent = "Payload embedded.";
   } catch (err) {
     console.error("Encoding failed:", err);
-    el.encodeStatus.textContent = formatModelError(err, "hinet_encoder");
+    el.encodeStatus.textContent = formatModelError(err, "encoder");
   } finally {
     state.busy = false;
     updateButtonStates();
@@ -522,7 +603,7 @@ async function runDecode() {
 
   state.busy = true;
   updateButtonStates();
-  el.decodeStatus.textContent = "Uncovering the hidden photo…";
+  el.decodeStatus.textContent = "Running inverse DWT extraction…";
 
   try {
     const stegoTensor = imageDataToTensor(state.stegoInImageData);
@@ -539,17 +620,16 @@ async function runDecode() {
     el.revealedCanvas.width = revealedImageData.width;
     el.revealedCanvas.height = revealedImageData.height;
     el.revealedCanvas.getContext("2d").putImageData(revealedImageData, 0, 0);
-    state.revealedPngBlob = await canvasToPngBlob(el.revealedCanvas);
+    state.revealedPngBlob = await canvasToBlob(el.revealedCanvas, "image/png");
     el.revealedCanvas.classList.remove("hidden");
     el.revealedPlaceholder.classList.add("hidden");
 
-    el.metricDecTime.textContent = `${revealedImageData.width}×${revealedImageData.height} · ${elapsed.toFixed(0)} ms (${state.activeBackend})`;
-    el.metricDecTime.classList.remove("hidden");
+    el.metricDecTime.textContent = `${revealedImageData.width}×${revealedImageData.height} · ${elapsed.toFixed(0)} ms · ${state.activeBackend}`;
     state.hasRevealed = true;
-    el.decodeStatus.textContent = "Hidden photo revealed!";
+    el.decodeStatus.textContent = "Secret extracted.";
   } catch (err) {
     console.error("Decoding failed:", err);
-    el.decodeStatus.textContent = formatModelError(err, "hinet_decoder");
+    el.decodeStatus.textContent = formatModelError(err, "decoder");
   } finally {
     state.busy = false;
     updateButtonStates();
@@ -557,10 +637,11 @@ async function runDecode() {
 }
 
 // ---------------------------------------------------------------------------
-// UI Wiring: Tabs, Controls, Drag-and-Drop, Local Model Picker, Round-Trip
+// UI Wiring: Tabs, Dropzones, Clipboard Paste, Round-Trip Verifiers
 // ---------------------------------------------------------------------------
 
 function switchTab(target) {
+  state.activeTab = target;
   el.tabs.forEach((btn) => {
     const active = btn.dataset.tab === target;
     btn.classList.toggle("active", active);
@@ -597,28 +678,33 @@ function wireDropzone(dropzoneEl, inputEl, onFile) {
 }
 
 async function handleCoverFile(file) {
-  state.coverImgObj = await loadFileToImage(file);
+  const img = await loadFileToImage(file);
+  state.coverImgObj = img;
+  el.coverMeta.textContent = `${img.naturalWidth}×${img.naturalHeight} · ${formatShortFormat(file)}`;
   refreshHidePreviews();
 }
 
 async function handleSecretFile(file) {
-  state.secretImgObj = await loadFileToImage(file);
+  const img = await loadFileToImage(file);
+  state.secretImgObj = img;
+  el.secretMeta.textContent = `${img.naturalWidth}×${img.naturalHeight} · ${formatShortFormat(file)}`;
   refreshHidePreviews();
 }
 
-async function handleStegoFile(fileOrBlob) {
+async function handleStegoFile(fileOrBlob, sourceTag = null) {
   const img = await loadFileToImage(fileOrBlob);
-  // Preserve exact native dimensions (even-aligned for Haar DWT, bit-exact 1:1 read)
   const w = toEven(img.naturalWidth);
   const h = toEven(img.naturalHeight);
   state.stegoInImageData = drawImageToCanvas(img, el.stegoInPreview, w, h, { exact: true });
-  el.stegoInDims.textContent = `${w} × ${h} px · Ready`;
+  const tag = sourceTag || formatShortFormat(fileOrBlob);
+  el.stegoInDims.textContent = `${w}×${h} · ${tag}`;
   el.stegoInPreview.classList.remove("hidden");
   el.stegoInPlaceholder.classList.add("hidden");
   updateButtonStates();
 }
 
 el.tabs.forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
+el.viewBtns.forEach((btn) => btn.addEventListener("click", () => setOutputView(btn.dataset.view)));
 el.toggleLoaderBtn.addEventListener("click", () => el.loaderBanner.classList.toggle("hidden"));
 
 el.resolutionSelect.addEventListener("change", refreshHidePreviews);
@@ -630,6 +716,25 @@ el.decoderFileInput.addEventListener("change", (e) => loadLocalModel(e.target.fi
 wireDropzone(el.coverDropzone, el.coverInput, handleCoverFile);
 wireDropzone(el.secretDropzone, el.secretInput, handleSecretFile);
 wireDropzone(el.stegoDropzone, el.stegoInput, handleStegoFile);
+
+window.addEventListener("paste", (e) => {
+  const items = e.clipboardData?.items;
+  if (!items) return;
+  for (const item of items) {
+    if (item.type.startsWith("image/")) {
+      const file = item.getAsFile();
+      if (!file) continue;
+      if (state.activeTab === "reveal") {
+        handleStegoFile(file, "CLIPBOARD");
+      } else if (!state.coverImgObj) {
+        handleCoverFile(file);
+      } else {
+        handleSecretFile(file);
+      }
+      break;
+    }
+  }
+});
 
 el.encodeBtn.addEventListener("click", runEncode);
 el.decodeBtn.addEventListener("click", runDecode);
@@ -643,16 +748,25 @@ el.residualGain.addEventListener("input", () => {
 });
 
 el.downloadStegoBtn.addEventListener("click", () => {
-  downloadCanvasSync(el.stegoCanvas, state.stegoPngBlob, "hidden_photo.png");
+  downloadCanvasSync(el.stegoCanvas, state.stegoPngBlob, "stego_output.png");
 });
 el.downloadRevealedBtn.addEventListener("click", () => {
-  downloadCanvasSync(el.revealedCanvas, state.revealedPngBlob, "revealed_photo.png");
+  downloadCanvasSync(el.revealedCanvas, state.revealedPngBlob, "extracted_secret.png");
 });
 
 el.sendToRevealBtn.addEventListener("click", async () => {
-  // Real lossless 8-bit PNG round-trip: use exact PNG Blob -> reload -> decode
-  const pngBlob = state.stegoPngBlob || (await canvasToPngBlob(el.stegoCanvas));
-  await handleStegoFile(pngBlob);
+  const pngBlob = state.stegoPngBlob || (await canvasToBlob(el.stegoCanvas, "image/png"));
+  await handleStegoFile(pngBlob, "PNG VERIFY");
+  switchTab("reveal");
+  if (state.decoderSession) {
+    await runDecode();
+  }
+});
+
+el.testJpegRevealBtn.addEventListener("click", async () => {
+  const jpegBlob = await canvasToBlob(el.stegoCanvas, "image/jpeg", 0.75);
+  const kb = (jpegBlob.size / 1024).toFixed(0);
+  await handleStegoFile(jpegBlob, `JPEG Q75 · ${kb}KB`);
   switchTab("reveal");
   if (state.decoderSession) {
     await runDecode();

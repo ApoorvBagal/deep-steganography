@@ -3,238 +3,322 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Hidden Photo — Hide &amp; Reveal Secret Images</title>
+  <title>Hidden Photo — Client-Side Neural Steganography</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top Header -->
-    <header class="header">
+    <!-- Instrument Topbar -->
+    <header class="topbar">
       <div class="brand">
-        <div class="logo-mark" aria-hidden="true">✦</div>
-        <div>
+        <svg class="brand-mark" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="3" y="3" width="13" height="13" stroke="currentColor" stroke-width="1.6" />
+          <rect x="8" y="8" width="13" height="13" stroke="var(--accent)" stroke-width="1.6" />
+        </svg>
+        <div class="brand-copy">
           <h1>Hidden Photo</h1>
-          <p class="subtitle">Hide a secret photo inside an ordinary photo — or reveal one sent to you.</p>
+          <span class="brand-meta">HINET // INVERTIBLE DWT</span>
         </div>
       </div>
 
-      <div class="status-cluster">
-        <span id="model-badge" class="badge badge-warn">Getting ready…</span>
-        <span id="backend-badge" class="badge badge-neutral hidden">Initializing…</span>
+      <nav class="mode-switch" role="tablist" aria-label="Steganography mode">
+        <button id="tab-hide" class="tab active" role="tab" aria-selected="true" data-tab="hide" type="button">
+          <span class="tab-index">01</span>Embed
+        </button>
+        <button id="tab-reveal" class="tab" role="tab" aria-selected="false" data-tab="reveal" type="button">
+          <span class="tab-index">02</span>Extract
+        </button>
+      </nav>
+
+      <div class="telemetry-bar">
+        <div id="model-badge" class="status-readout status-warn">
+          <span class="led" aria-hidden="true"></span>
+          <span id="model-badge-text">Initializing…</span>
+        </div>
+        <span id="backend-badge" class="mono-tag">BOOT</span>
+        <button id="toggle-loader-btn" class="ghost-btn" type="button" title="Load local .onnx weights">
+          Weights
+        </button>
       </div>
     </header>
 
-    <!-- Model Loader Banner (only shows if models aren't found automatically) -->
-    <section id="model-loader-banner" class="card banner hidden">
-      <div class="banner-text">
-        <strong>Load AI Files Locally</strong>
+    <!-- Local ONNX Weights Drawer -->
+    <section id="model-loader-banner" class="weights-drawer hidden" aria-label="Load ONNX weights">
+      <div class="drawer-info">
+        <span class="mono-label">LOCAL WEIGHTS</span>
         <p>
-          Select <code>hinet_encoder.onnx</code> and <code>hinet_decoder.onnx</code> from your device
-          (nothing is ever uploaded).
+          Select <code>hinet_jpeg_encoder.onnx</code> + <code>hinet_jpeg_decoder.onnx</code>
+          (or lossless <code>hinet_encoder.onnx</code> + <code>hinet_decoder.onnx</code>). Files remain in browser memory.
         </p>
       </div>
-      <div class="banner-actions">
-        <label class="btn btn-secondary">
-          <span id="enc-file-label">Select Encoder (.onnx)</span>
+      <div class="drawer-actions">
+        <label class="btn btn-secondary btn-sm">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+            <path d="M12 16V4m0 0L8 8m4-4 4 4M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2" />
+          </svg>
+          <span id="enc-file-label">Encoder (.onnx)</span>
           <input id="encoder-file-input" type="file" accept=".onnx" hidden />
         </label>
-        <label class="btn btn-secondary">
-          <span id="dec-file-label">Select Decoder (.onnx)</span>
+        <label class="btn btn-secondary btn-sm">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+            <path d="M12 16V4m0 0L8 8m4-4 4 4M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2" />
+          </svg>
+          <span id="dec-file-label">Decoder (.onnx)</span>
           <input id="decoder-file-input" type="file" accept=".onnx" hidden />
         </label>
       </div>
     </section>
 
-    <!-- Simple 3-Step Guide -->
-    <section class="steps-strip">
-      <div class="step-item">
-        <span class="step-num">1</span>
-        <div>
-          <strong>Pick two photos</strong>
-          <p>Choose a normal outer photo and a secret photo to hide inside it.</p>
-        </div>
-      </div>
-      <div class="step-item">
-        <span class="step-num">2</span>
-        <div>
-          <strong>Save &amp; share as a File</strong>
-          <p>Share the saved <code>.png</code> as a file/document so messaging apps don't compress it.</p>
-        </div>
-      </div>
-      <div class="step-item">
-        <span class="step-num">3</span>
-        <div>
-          <strong>Reveal anytime</strong>
-          <p>Open the <em>Reveal</em> tab and drop the PNG to uncover the hidden photo.</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- Mode Tabs -->
-    <nav class="tabs" role="tablist">
-      <button id="tab-hide" class="tab active" role="tab" aria-selected="true" data-tab="hide">
-        🔒 Hide a Photo
-      </button>
-      <button id="tab-reveal" class="tab" role="tab" aria-selected="false" data-tab="reveal">
-        ✨ Reveal a Hidden Photo
-      </button>
-    </nav>
-
-    <!-- HIDE PANEL -->
-    <main id="panel-hide" class="panel active">
-      <div class="upload-grid">
-        <!-- Outer / Cover Image -->
-        <div class="card dropzone" id="cover-dropzone">
-          <div class="card-head">
-            <h2>1. Outer Photo</h2>
-            <span class="hint">What everyone else sees</span>
+    <!-- 01 // EMBED PANEL -->
+    <main id="panel-hide" class="panel" role="tabpanel" aria-labelledby="tab-hide">
+      <div class="bench-grid">
+        <!-- Cover Image Frame -->
+        <div class="frame-card dropzone" id="cover-dropzone">
+          <div class="frame-header">
+            <div class="frame-title">
+              <span class="frame-index">A</span>
+              <h2>Cover Image</h2>
+              <span class="frame-role">Visible carrier</span>
+            </div>
+            <span id="cover-meta" class="frame-meta">NO SOURCE</span>
           </div>
-          <label class="drop-area" for="cover-input">
-            <canvas id="cover-preview" width="224" height="224" class="preview-canvas hidden"></canvas>
-            <div id="cover-placeholder" class="placeholder">
-              <span class="icon">🖼</span>
-              <span>Tap or drop a normal photo</span>
-              <small>Any JPG, PNG, or WebP</small>
+
+          <label class="viewport" for="cover-input">
+            <canvas id="cover-preview" width="224" height="224" class="viewport-canvas hidden"></canvas>
+            <div id="cover-placeholder" class="empty-state">
+              <svg class="reticle-icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+                <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+              <span class="empty-primary">Drop cover photo or browse</span>
+              <span class="empty-sub">JPG, PNG, or WebP · Click frame anytime to replace</span>
             </div>
             <input id="cover-input" type="file" accept="image/*" hidden />
           </label>
         </div>
 
-        <!-- Secret Image -->
-        <div class="card dropzone" id="secret-dropzone">
-          <div class="card-head">
-            <h2>2. Secret Photo</h2>
-            <span class="hint">Hidden invisibly inside</span>
+        <!-- Secret Image Frame -->
+        <div class="frame-card dropzone" id="secret-dropzone">
+          <div class="frame-header">
+            <div class="frame-title">
+              <span class="frame-index">B</span>
+              <h2>Secret Payload</h2>
+              <span class="frame-role">Embedded signal</span>
+            </div>
+            <span id="secret-meta" class="frame-meta">NO SOURCE</span>
           </div>
-          <label class="drop-area" for="secret-input">
-            <canvas id="secret-preview" width="224" height="224" class="preview-canvas hidden"></canvas>
-            <div id="secret-placeholder" class="placeholder">
-              <span class="icon">🔒</span>
-              <span>Tap or drop your secret photo</span>
-              <small>Never uploaded — stays on your device</small>
+
+          <label class="viewport" for="secret-input">
+            <canvas id="secret-preview" width="224" height="224" class="viewport-canvas hidden"></canvas>
+            <div id="secret-placeholder" class="empty-state">
+              <svg class="reticle-icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+                <rect x="4" y="4" width="16" height="16" rx="1" />
+                <path d="M4 15l4-4 3 3 5-5 4 4" />
+                <circle cx="9" cy="9" r="1.2" fill="currentColor" />
+              </svg>
+              <span class="empty-primary">Drop secret photo or document</span>
+              <span class="empty-sub">24.0 bpp full-color payload · Processed locally</span>
             </div>
             <input id="secret-input" type="file" accept="image/*" hidden />
           </label>
         </div>
       </div>
 
-      <!-- Collapsible Quality Settings -->
-      <details class="advanced-box">
-        <summary>Quality &amp; Size Options (<span id="target-dims-label">512 × 512 px</span>)</summary>
-        <div class="controls-bar">
-          <div class="control-group">
-            <label for="resolution-select">Image Sharpness</label>
+      <!-- Command & Parameters Bar -->
+      <div class="command-bar">
+        <div class="param-cluster">
+          <div class="param-field">
+            <label for="resolution-select">Resolution</label>
             <select id="resolution-select" class="select">
-              <option value="224">Fast (224 px)</option>
-              <option value="384">Standard (384 px)</option>
-              <option value="512" selected>High Quality (512 px · Recommended)</option>
-              <option value="768">Extra Sharp (768 px · Best for Text)</option>
+              <option value="224">224 px · Fast</option>
+              <option value="384">384 px · Standard</option>
+              <option value="512" selected>512 px · High</option>
+              <option value="768">768 px · Sharp</option>
             </select>
           </div>
 
-          <div class="control-group">
-            <label for="aspect-select">Photo Shape</label>
+          <div class="param-field">
+            <label for="aspect-select">Framing</label>
             <select id="aspect-select" class="select">
-              <option value="secret" selected>Match Secret Photo (No Cropping)</option>
-              <option value="cover">Match Outer Photo (No Cropping)</option>
-              <option value="square">Square (1:1)</option>
+              <option value="secret" selected>Fit Secret (Uncropped)</option>
+              <option value="cover">Fit Cover (Uncropped)</option>
+              <option value="square">1:1 Square</option>
             </select>
+          </div>
+
+          <div class="param-readout">
+            <span class="param-label">OUTPUT GRID (16×16 MCU)</span>
+            <strong id="target-dims-label">512 × 512 px</strong>
           </div>
         </div>
-      </details>
 
-      <div class="action-bar">
-        <button id="encode-btn" class="btn btn-primary btn-lg" disabled>
-          Hide Secret Photo
-        </button>
-        <span id="encode-status" class="status-text">Pick both photos above to get started.</span>
+        <div class="execute-cluster">
+          <span id="encode-status" class="status-line">Select cover and secret images.</span>
+          <button id="encode-btn" class="btn btn-primary" type="button" disabled>
+            <span>Embed Payload</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M5 12h14m-6-6 6 6-6 6" />
+            </svg>
+          </button>
+        </div>
       </div>
 
-      <!-- Encode Results -->
-      <section id="encode-results" class="card results hidden">
-        <div class="results-head">
-          <div>
-            <h2>Your Photo is Ready!</h2>
-            <p class="tip-line">
-              💡 <strong>Tip:</strong> When sharing through messaging apps, send this <code>.png</code> as a
-              <strong>file / document</strong> (without image compression) so the hidden photo stays intact.
+      <!-- Output Inspector -->
+      <section id="encode-results" class="inspector-card hidden" aria-label="Encoded stego output">
+        <div class="inspector-header">
+          <div class="frame-title">
+            <span class="frame-index accent">OUT</span>
+            <h2>Stego Output</h2>
+          </div>
+
+          <div class="view-tabs" role="group" aria-label="Output inspection mode">
+            <button type="button" class="view-btn active" data-view="stego">Stego</button>
+            <button type="button" class="view-btn" data-view="cover">Original Cover</button>
+            <button type="button" class="view-btn" data-view="residual">ResidualDiff</button>
+          </div>
+        </div>
+
+        <div class="inspector-body">
+          <div class="inspector-stage">
+            <div class="viewport output-viewport">
+              <canvas id="stego-canvas" width="224" height="224" class="viewport-canvas"></canvas>
+              <canvas id="cover-compare-canvas" width="224" height="224" class="viewport-canvas hidden"></canvas>
+              <canvas id="residual-canvas" width="224" height="224" class="viewport-canvas hidden"></canvas>
+            </div>
+
+            <div id="residual-toolbar" class="residual-bar hidden">
+              <span class="mono-label">AMPLIFICATION GAIN: <strong id="gain-label">10×</strong></span>
+              <input id="residual-gain" type="range" min="1" max="25" value="10" aria-label="Residual amplification gain" />
+              <span class="residual-note">|Cover − Stego| high-frequency wavelet embedding</span>
+            </div>
+          </div>
+
+          <aside class="inspector-rail">
+            <div class="spec-grid">
+              <div class="spec-cell">
+                <span class="spec-key">COVER PSNR</span>
+                <strong id="metric-psnr" class="spec-val">—</strong>
+              </div>
+              <div class="spec-cell">
+                <span class="spec-key">DIMENSIONS</span>
+                <strong id="metric-dims" class="spec-val">—</strong>
+              </div>
+              <div class="spec-cell">
+                <span class="spec-key">COMPUTE</span>
+                <strong id="metric-enc-time" class="spec-val">—</strong>
+              </div>
+              <div class="spec-cell">
+                <span class="spec-key">PROFILE</span>
+                <strong id="metric-profile" class="spec-val">—</strong>
+              </div>
+            </div>
+
+            <p id="share-guidance" class="guidance-note">
+              For bit-exact recovery, send the downloaded PNG as an uncompressed file/document.
             </p>
-          </div>
-        </div>
 
-        <div class="single-result">
-          <canvas id="stego-canvas" width="224" height="224" class="output-canvas"></canvas>
-          <div class="result-actions">
-            <button id="download-stego-btn" class="btn btn-primary btn-lg">⬇ Download Secret PNG</button>
-            <button id="send-to-reveal-btn" class="btn btn-secondary">Test Reveal →</button>
-          </div>
-        </div>
+            <div class="rail-actions">
+              <button id="download-stego-btn" class="btn btn-primary btn-block" type="button">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M12 4v12m0 0-4-4m4 4 4-4M4 19h16" />
+                </svg>
+                <span>Download Stego PNG</span>
+              </button>
 
-        <!-- Optional Technical Inspector -->
-        <details class="advanced-box nested">
-          <summary>Inspect Invisible Changes (Technical Details)</summary>
-          <div class="tech-inspector">
-            <div class="metrics">
-              <span id="metric-psnr" class="metric-pill">Quality: —</span>
-              <span id="metric-enc-time" class="metric-pill">Time: —</span>
+              <div class="verify-row">
+                <button id="send-to-reveal-btn" class="btn btn-secondary btn-sm" type="button" title="Round-trip test via lossless PNG">
+                  Verify PNG →
+                </button>
+                <button id="test-jpeg-reveal-btn" class="btn btn-secondary btn-sm" type="button" title="Simulate WhatsApp Q=75 JPEG compression and extract">
+                  Test JPEG Q75 →
+                </button>
+              </div>
             </div>
-            <div class="residual-head">
-              <span>Difference Amplified <strong id="gain-label">10×</strong></span>
-              <input id="residual-gain" type="range" min="1" max="25" value="10" aria-label="Difference amplification" />
-            </div>
-            <canvas id="residual-canvas" width="224" height="224" class="output-canvas"></canvas>
-            <p class="caption">Shows where the hidden photo is subtly woven into the outer photo.</p>
-          </div>
-        </details>
+          </aside>
+        </div>
       </section>
     </main>
 
-    <!-- REVEAL PANEL -->
-    <main id="panel-reveal" class="panel hidden">
-      <div class="reveal-grid">
-        <div class="card dropzone" id="stego-dropzone">
-          <div class="card-head">
-            <h2>1. Upload the PNG Sent to You</h2>
-            <span id="stego-in-dims" class="hint">Must be the original .png file</span>
-          </div>
-          <label class="drop-area" for="stego-input">
-            <canvas id="stego-in-preview" width="224" height="224" class="preview-canvas hidden"></canvas>
-            <div id="stego-in-placeholder" class="placeholder">
-              <span class="icon">📩</span>
-              <span>Tap or drop the .png photo here</span>
-              <small>Everything happens privately on your device</small>
+    <!-- 02 // EXTRACT PANEL -->
+    <main id="panel-reveal" class="panel hidden" role="tabpanel" aria-labelledby="tab-reveal">
+      <div class="bench-grid">
+        <!-- Stego Input Frame -->
+        <div class="frame-card dropzone" id="stego-dropzone">
+          <div class="frame-header">
+            <div class="frame-title">
+              <span class="frame-index">IN</span>
+              <h2>Carrier Image</h2>
+              <span class="frame-role">PNG or JPEG stego</span>
             </div>
-            <input id="stego-input" type="file" accept="image/png,image/*" hidden />
+            <span id="stego-in-dims" class="frame-meta">AWAITING INPUT</span>
+          </div>
+
+          <label class="viewport" for="stego-input">
+            <canvas id="stego-in-preview" width="224" height="224" class="viewport-canvas hidden"></canvas>
+            <div id="stego-in-placeholder" class="empty-state">
+              <svg class="reticle-icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+                <path d="M12 16V4m0 0L8 8m4-4 4 4" />
+                <path d="M4 14v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5" />
+              </svg>
+              <span class="empty-primary">Drop stego image, browse, or paste (Ctrl+V)</span>
+              <span class="empty-sub">Accepts lossless PNG or received WhatsApp JPEG</span>
+            </div>
+            <input id="stego-input" type="file" accept="image/png,image/jpeg,image/*" hidden />
           </label>
-          <div class="action-bar compact">
-            <button id="decode-btn" class="btn btn-primary btn-lg" disabled>Reveal Hidden Photo</button>
-            <span id="decode-status" class="status-text">Upload the PNG to see what's inside.</span>
+
+          <div class="frame-footer">
+            <span id="decode-status" class="status-line">Load a carrier image to extract.</span>
+            <button id="decode-btn" class="btn btn-primary" type="button" disabled>
+              <span>Extract Secret</span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M5 12h14m-6-6 6 6-6 6" />
+              </svg>
+            </button>
           </div>
         </div>
 
-        <div class="card reveal-output-card">
-          <div class="card-head">
-            <h2>2. Hidden Photo Revealed</h2>
-            <span id="metric-dec-time" class="metric-pill hidden">Time: —</span>
+        <!-- Revealed Secret Frame -->
+        <div class="frame-card">
+          <div class="frame-header">
+            <div class="frame-title">
+              <span class="frame-index accent">OUT</span>
+              <h2>Extracted Payload</h2>
+            </div>
+            <span id="metric-dec-time" class="frame-meta">IDLE</span>
           </div>
-          <div class="output-wrap">
-            <canvas id="revealed-canvas" width="224" height="224" class="output-canvas hidden"></canvas>
-            <div id="revealed-placeholder" class="placeholder static">
-              <span class="icon">✨</span>
-              <span>The secret photo will appear here</span>
+
+          <div class="viewport output-viewport">
+            <canvas id="revealed-canvas" width="224" height="224" class="viewport-canvas hidden"></canvas>
+            <div id="revealed-placeholder" class="empty-state muted">
+              <svg class="reticle-icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+                <rect x="4" y="4" width="16" height="16" stroke-dasharray="3 3" />
+                <path d="M9 12h6M12 9v6" />
+              </svg>
+              <span class="empty-primary">Decoded image appears here</span>
+              <span class="empty-sub">Inverse Haar DWT reconstruction</span>
             </div>
           </div>
-          <div class="result-actions">
-            <button id="download-revealed-btn" class="btn btn-primary" disabled>⬇ Save Revealed Photo</button>
+
+          <div class="frame-footer">
+            <span class="mono-note">BIT-DEPTH: 8-BIT RGB</span>
+            <button id="download-revealed-btn" class="btn btn-secondary" type="button" disabled>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M12 4v12m0 0-4-4m4 4 4-4M4 19h16" />
+              </svg>
+              <span>Save PNG</span>
+            </button>
           </div>
         </div>
       </div>
     </main>
 
-    <footer class="footer">
-      <span>🔒 100% Private — Runs completely on your device. No photos are ever uploaded.</span>
-      <button id="toggle-loader-btn" class="link-btn" type="button">Load custom .onnx files</button>
+    <footer class="colophon">
+      <span>CLIENT-SIDE INFERENCE // ZERO NETWORK TRANSMISSION</span>
+      <span>ONNX RUNTIME WEB · WEBGPU / WASM</span>
     </footer>
   </div>
 
