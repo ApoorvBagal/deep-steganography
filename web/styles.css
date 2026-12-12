@@ -59,8 +59,20 @@ body {
   align-items: center;
   gap: 16px;
   padding-bottom: 16px;
-  margin-bottom: 20px;
+  margin-bottom: 14px;
   border-bottom: 1px solid var(--border);
+}
+
+.intro-note {
+  margin: 0 0 18px;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.intro-note strong {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .brand {

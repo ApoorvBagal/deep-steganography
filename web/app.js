@@ -144,13 +144,13 @@ function setStatusReadout(text, kind) {
 function syncShareGuidance() {
   const isJpeg = state.modelProfile === "JPEG-Proof";
   if (el.metricProfile) {
-    el.metricProfile.textContent = isJpeg ? "JPEG-PROOF" : state.modelProfile.toUpperCase();
+    el.metricProfile.textContent = isJpeg ? "Compression-Safe" : "Lossless PNG";
   }
   if (el.shareGuidance) {
     el.shareGuidance.classList.toggle("jpeg-ready", isJpeg);
     el.shareGuidance.textContent = isJpeg
-      ? "JPEG-hardened weights active — survives standard Q≥70 messaging compression, or share as PNG for lossless fidelity."
-      : "Lossless weights active — share the PNG as an uncompressed file/document so messaging apps do not re-encode it.";
+      ? "Compression-safe mode active — survives standard messaging app compression, or send as a PNG file for best clarity."
+      : "When sharing in messaging apps, send the downloaded PNG as a file/document (without compression) so the hidden photo stays intact.";
   }
 }
 
@@ -159,13 +159,13 @@ function updateModelBadges() {
   const hasDec = Boolean(state.decoderSession);
 
   if (hasEnc && hasDec) {
-    const tag = state.modelProfile === "JPEG-Proof" ? "JPEG-PROOF READY" : "LOSSLESS READY";
+    const tag = state.modelProfile === "JPEG-Proof" ? "Ready · Compression-Safe" : "Ready · Private";
     setStatusReadout(tag, "ok");
     el.loaderBanner.classList.add("hidden");
   } else if (hasEnc || hasDec) {
-    setStatusReadout(hasEnc ? "ENCODER ONLY" : "DECODER ONLY", "warn");
+    setStatusReadout(hasEnc ? "Hide ready" : "Reveal ready", "warn");
   } else {
-    setStatusReadout("WEIGHTS REQUIRED", "warn");
+    setStatusReadout("Load models", "warn");
     el.loaderBanner.classList.remove("hidden");
   }
 
@@ -522,19 +522,19 @@ function updateButtonStates() {
   el.downloadRevealedBtn.disabled = !state.hasRevealed;
 
   if (!state.encoderSession) {
-    el.encodeStatus.textContent = "Awaiting encoder weights…";
+    el.encodeStatus.textContent = "Loading… please wait a moment.";
   } else if (!state.coverImageData || !state.secretImageData) {
-    el.encodeStatus.textContent = "Select cover and secret images.";
+    el.encodeStatus.textContent = "Pick both photos above to start.";
   } else if (!state.busy) {
-    el.encodeStatus.textContent = "Ready to embed.";
+    el.encodeStatus.textContent = "Ready! Click to hide your secret photo.";
   }
 
   if (!state.decoderSession) {
-    el.decodeStatus.textContent = "Awaiting decoder weights…";
+    el.decodeStatus.textContent = "Loading… please wait a moment.";
   } else if (!state.stegoInImageData) {
-    el.decodeStatus.textContent = "Load a carrier image to extract.";
+    el.decodeStatus.textContent = "Upload a photo to see what's hidden inside.";
   } else if (!state.busy) {
-    el.decodeStatus.textContent = "Ready to extract.";
+    el.decodeStatus.textContent = "Ready! Click to reveal the hidden photo.";
   }
 }
 
@@ -551,7 +551,7 @@ async function runEncode() {
 
   state.busy = true;
   updateButtonStates();
-  el.encodeStatus.textContent = "Running forward Haar DWT coupling…";
+  el.encodeStatus.textContent = "Hiding your secret photo…";
 
   try {
     const coverTensor = imageDataToTensor(state.coverImageData);
@@ -588,7 +588,7 @@ async function runEncode() {
 
     setOutputView("stego");
     el.encodeResults.classList.remove("hidden");
-    el.encodeStatus.textContent = "Payload embedded.";
+    el.encodeStatus.textContent = "Done! Your secret photo is hidden inside.";
   } catch (err) {
     console.error("Encoding failed:", err);
     el.encodeStatus.textContent = formatModelError(err, "encoder");
@@ -603,7 +603,7 @@ async function runDecode() {
 
   state.busy = true;
   updateButtonStates();
-  el.decodeStatus.textContent = "Running inverse DWT extraction…";
+  el.decodeStatus.textContent = "Revealing the hidden photo…";
 
   try {
     const stegoTensor = imageDataToTensor(state.stegoInImageData);
@@ -626,7 +626,7 @@ async function runDecode() {
 
     el.metricDecTime.textContent = `${revealedImageData.width}×${revealedImageData.height} · ${elapsed.toFixed(0)} ms · ${state.activeBackend}`;
     state.hasRevealed = true;
-    el.decodeStatus.textContent = "Secret extracted.";
+    el.decodeStatus.textContent = "Hidden photo revealed!";
   } catch (err) {
     console.error("Decoding failed:", err);
     el.decodeStatus.textContent = formatModelError(err, "decoder");
