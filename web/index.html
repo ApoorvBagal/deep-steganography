@@ -73,16 +73,16 @@
 
     <!-- Mode Tabs -->
     <nav class="tabs" role="tablist">
-      <button id="tab-hide" class="tab active" role="tab" aria-selected="true" data-tab="hide">
-        🔒 Hide a Photo
-      </button>
-      <button id="tab-reveal" class="tab" role="tab" aria-selected="false" data-tab="reveal">
+      <button id="tab-reveal" class="tab active" role="tab" aria-selected="true" data-tab="reveal">
         ✨ Reveal a Hidden Photo
+      </button>
+      <button id="tab-hide" class="tab" role="tab" aria-selected="false" data-tab="hide">
+        🔒 Hide a Photo
       </button>
     </nav>
 
     <!-- HIDE PANEL -->
-    <main id="panel-hide" class="panel active">
+    <main id="panel-hide" class="panel hidden">
       <div class="upload-grid">
         <!-- Outer / Cover Image -->
         <div class="card dropzone" id="cover-dropzone">
@@ -191,7 +191,7 @@
     </main>
 
     <!-- REVEAL PANEL -->
-    <main id="panel-reveal" class="panel hidden">
+    <main id="panel-reveal" class="panel active">
       <div class="reveal-grid">
         <div class="card dropzone" id="stego-dropzone">
           <div class="card-head">
